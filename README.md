@@ -122,6 +122,10 @@ We've exposed the --kube-client-qps and --kube-client-burst parameters as comman
    args: ["--kube-client-qps=50", "--kube-client-burst=100"]
 ```
 
+## Static Node Pools
+
+Static node pools are not reconfigured. Pods running on nodes provisioned by a static node pool will continue to run during a zonal shift/autoshift, however, their endpoints will be removed from endpoint slices. 
+
 ## Security
 See [CONTRIBUTING](./CONTRIBUTING.md) for more information.
 
