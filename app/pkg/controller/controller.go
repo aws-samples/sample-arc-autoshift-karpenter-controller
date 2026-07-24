@@ -261,6 +261,61 @@ func (c *NodeClaimController) AnnotateAndCordonNodes(ctx context.Context, az str
 	})
 }
 
+// CordonNodesForNodePool  cordons nodes for a specific nodepool in an AZ
+func (c *NodeClaimController) CordonNodesForNodePool(ctx context.Context, az string, nodepoolName string) error {
+	log.Printf("[CordonNodesForNodePool] Looking for nodes in AZ %s for nodepool %s", az, nodepoolName)
+	
+	// Get all nodes by AZ
+	nodes := c.GetNodesByAZ(az)
+	if len(nodes) == 0 {
+		log.Printf("[CordonNodesForNodePool] No nodes found in AZ %s", az)
+		return fmt.Errorf("no nodes found in availability zone %s", az)
+	}
+
+	// Filter nodes by nodepool label
+	var filteredNodes []models.NodeInfo
+	for _, nodeInfo := range nodes {
+		if nodeInfo.NodeName == "" {
+			continue
+		}
+		
+		// Get the node to check its labels
+		node, err := c.clientset.CoreV1().Nodes().Get(ctx, nodeInfo.NodeName, metav1.GetOptions{})
+		if err != nil {
+			log.Printf("[CordonNodesForNodePool] Error getting node %s: %v", nodeInfo.NodeName, err)
+			continue
+		}
+		
+		// Check if node belongs to the specified nodepool
+		if nodepool, exists := node.Labels["karpenter.sh/nodepool"]; exists && nodepool == nodepoolName {
+			filteredNodes = append(filteredNodes, nodeInfo)
+		}
+	}
+	
+	if len(filteredNodes) == 0 {
+		log.Printf("[CordonNodesForNodePool] No nodes found for nodepool %s in AZ %s", nodepoolName, az)
+		return fmt.Errorf("no nodes found for nodepool %s in availability zone %s", nodepoolName, az)
+	}
+
+	log.Printf("[CordonNodesForNodePool] Found %d nodes for nodepool %s in AZ %s", len(filteredNodes), nodepoolName, az)
+
+	// Process nodes in batches
+	return utils.BatchProcessor(ctx, filteredNodes, func(ctx context.Context, batch []models.NodeInfo) error {
+		for _, node := range batch {
+			log.Printf("[CordonNodesForNodePool] Processing node %s", node.NodeName)
+
+			// Cordon the node
+			err := c.cordonNode(ctx, node.NodeName)
+			if  err != nil {
+				log.Printf("[CordonNodesForNodePool] Error cordoning node %s: %v", node.NodeName, err)
+				continue
+			}
+			log.Printf("[CordonNodesForNodePool] Successfully cordoned node %s", node.NodeName)
+		}
+		return nil
+	})
+}
+
 // annotateNode adds the do-not-disrupt annotation to a node
 func (c *NodeClaimController) annotateNode(ctx context.Context, nodeName string) error {
 	// Get the current node
@@ -336,6 +391,60 @@ func (c *NodeClaimController) RemoveProtectionFromNodes(ctx context.Context, az 
 			log.Printf("[RemoveProtectionFromNodes] Successfully uncordoned node %s", node.NodeName)
 
 			log.Printf("[RemoveProtectionFromNodes] Successfully removed protection from node %s", node.NodeName)
+		}
+		return nil
+	})
+}
+
+// RemoveProtectionFromNodesForNodePool uncordons nodes for a specific nodepool in an AZ
+func (c *NodeClaimController) RemoveProtectionFromNodesForNodePool(ctx context.Context, az string, nodepoolName string) error {
+	log.Printf("[RemoveProtectionFromNodesForNodePool] Looking for nodes in AZ %s for nodepool %s", az, nodepoolName)
+	
+	// Get all nodes by AZ
+	nodes := c.GetNodesByAZ(az)
+	if len(nodes) == 0 {
+		log.Printf("[RemoveProtectionFromNodesForNodePool] No nodes found in AZ %s", az)
+		return fmt.Errorf("no nodes found in availability zone %s", az)
+	}
+
+	// Filter nodes by nodepool label
+	var filteredNodes []models.NodeInfo
+	for _, nodeInfo := range nodes {
+		if nodeInfo.NodeName == "" {
+			continue
+		}
+		
+		// Get the node to check its labels
+		node, err := c.clientset.CoreV1().Nodes().Get(ctx, nodeInfo.NodeName, metav1.GetOptions{})
+		if err != nil {
+			log.Printf("[RemoveProtectionFromNodesForNodePool] Error getting node %s: %v", nodeInfo.NodeName, err)
+			continue
+		}
+		
+		// Check if node belongs to the specified nodepool
+		if nodepool, exists := node.Labels["karpenter.sh/nodepool"]; exists && nodepool == nodepoolName {
+			filteredNodes = append(filteredNodes, nodeInfo)
+		}
+	}
+	
+	if len(filteredNodes) == 0 {
+		log.Printf("[RemoveProtectionFromNodesForNodePool] No nodes found for nodepool %s in AZ %s", nodepoolName, az)
+		return fmt.Errorf("no nodes found for nodepool %s in availability zone %s", nodepoolName, az)
+	}
+
+	log.Printf("[RemoveProtectionFromNodesForNodePool] Found %d nodes for nodepool %s in AZ %s", len(filteredNodes), nodepoolName, az)
+
+	// Process nodes in batches
+	return utils.BatchProcessor(ctx, filteredNodes, func(ctx context.Context, batch []models.NodeInfo) error {
+		for _, node := range batch {
+			log.Printf("[RemoveProtectionFromNodesForNodePool] Processing node %s", node.NodeName)
+
+			// Uncordon the node
+			if err := c.uncordonNode(ctx, node.NodeName); err != nil {
+				log.Printf("[RemoveProtectionFromNodesForNodePool] Error uncordoning node %s: %v", node.NodeName, err)
+				continue
+			}
+			log.Printf("[RemoveProtectionFromNodesForNodePool] Successfully uncordoned node %s", node.NodeName)
 		}
 		return nil
 	})
